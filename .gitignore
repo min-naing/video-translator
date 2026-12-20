@@ -15,4 +15,9 @@ wheels/
 # Virtual environments
 .venv
 
+# Environment variables & secrets
 .env
+.env.*
+!.env.example
+cookies.txt
+*.cookies.txt

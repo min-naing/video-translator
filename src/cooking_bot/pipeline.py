@@ -2,7 +2,10 @@ import logging
 import os
 import shutil
 import tempfile
+import threading
 import uuid
+from collections import OrderedDict
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import imageio_ffmpeg
 import yt_dlp
@@ -25,6 +28,29 @@ GEMINI_MODELS = [
     "gemini-4-hydrogen",
     "gemini-3.5-flash-lite",
 ]
+
+MAX_CACHE_SIZE = 100
+_result_cache: OrderedDict[str, tuple[str, str]] = OrderedDict()
+_cache_lock = threading.Lock()
+
+
+def normalize_fb_url(raw_url: str) -> str:
+    """Strips Facebook share tracking params while preserving video IDs."""
+    parsed = urlparse(raw_url.strip())
+    # Keep only essential query params (like ?v=12345 on https://facebook.com)
+    allowed_params = {"v", "story_fbid", "id"}
+    query = parse_qs(parsed.query)
+    clean_query = {k: v[0] for k, v in query.items() if k in allowed_params}
+    return urlunparse(
+        (
+            parsed.scheme.lower(),
+            parsed.netloc.lower(),
+            parsed.path.rstrip("/"),
+            "",
+            urlencode(clean_query),
+            "",
+        )
+    )
 
 
 def get_writable_cookie_path(unique_id: str) -> str | None:
@@ -133,6 +159,15 @@ Chinese Transcript:
 
 
 def process_cooking_video(fb_url: str, chat_id: int) -> tuple[str, str | None]:
+    """End-to-end pipeline with in-memory LRU caching for duplicate video links."""
+    cache_key = normalize_fb_url(fb_url)
+
+    with _cache_lock:
+        if cache_key in _result_cache:
+            _result_cache.move_to_end(cache_key)
+            logger.info("Cache hit for URL: %s", cache_key)
+            return _result_cache[cache_key]
+
     unique_id = f"{chat_id}_{uuid.uuid4().hex[:8]}"
     audio_path: str | None = None
     cookie_path: str | None = None
@@ -148,6 +183,14 @@ def process_cooking_video(fb_url: str, chat_id: int) -> tuple[str, str | None]:
         except RuntimeError:
             logger.exception("All Gemini models failed; returning transcript only.")
             burmese_text = None
+
+        # Only cache complete results (when both transcript & Burmese translation succeeded)
+        if burmese_text:
+            with _cache_lock:
+                _result_cache[cache_key] = (zh_text, burmese_text)
+                if len(_result_cache) > MAX_CACHE_SIZE:
+                    _result_cache.popitem(last=False)
+
         return zh_text, burmese_text
     finally:
         for path in (audio_path, cookie_path):
