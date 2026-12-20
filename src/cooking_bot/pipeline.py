@@ -3,6 +3,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 import uuid
 from collections import OrderedDict
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
@@ -30,7 +31,10 @@ GEMINI_MODELS = [
 ]
 
 MAX_CACHE_SIZE = 100
-_result_cache: OrderedDict[str, tuple[str, str]] = OrderedDict()
+CACHE_TTL_SECONDS = 10 * 60  # 10 minutes
+
+# Stores: cache_key -> (expires_at_timestamp, zh_text, burmese_text)
+_result_cache: OrderedDict[str, tuple[float, str, str]] = OrderedDict()
 _cache_lock = threading.Lock()
 
 
@@ -161,12 +165,18 @@ Chinese Transcript:
 def process_cooking_video(fb_url: str, chat_id: int) -> tuple[str, str | None]:
     """End-to-end pipeline with in-memory LRU caching for duplicate video links."""
     cache_key = normalize_fb_url(fb_url)
+    now = time.monotonic()
 
     with _cache_lock:
         if cache_key in _result_cache:
-            _result_cache.move_to_end(cache_key)
-            logger.info("Cache hit for URL: %s", cache_key)
-            return _result_cache[cache_key]
+            expires_at, zh_text, burmese_text = _result_cache[cache_key]
+            if now < expires_at:
+                _result_cache.move_to_end(cache_key)
+                logger.info("Cache hit for URL: %s", cache_key)
+                return _result_cache[cache_key]
+            else:
+                # Expired after 15 minutes — remove it so it refreshes
+                del _result_cache[cache_key]
 
     unique_id = f"{chat_id}_{uuid.uuid4().hex[:8]}"
     audio_path: str | None = None
@@ -187,7 +197,11 @@ def process_cooking_video(fb_url: str, chat_id: int) -> tuple[str, str | None]:
         # Only cache complete results (when both transcript & Burmese translation succeeded)
         if burmese_text:
             with _cache_lock:
-                _result_cache[cache_key] = (zh_text, burmese_text)
+                _result_cache[cache_key] = (
+                    time.monotonic() + CACHE_TTL_SECONDS,
+                    zh_text,
+                    burmese_text,
+                )
                 if len(_result_cache) > MAX_CACHE_SIZE:
                     _result_cache.popitem(last=False)
 
