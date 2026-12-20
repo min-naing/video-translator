@@ -1,0 +1,90 @@
+import asyncio
+import html
+import logging
+import re
+
+from telegram import Message, Update
+from telegram.constants import ParseMode
+from telegram.ext import ContextTypes
+
+from cooking_bot.config import ALLOWED_USER_IDS
+from cooking_bot.pipeline import process_cooking_video
+
+logger = logging.getLogger(__name__)
+
+
+def is_authorized(user_id: int | None) -> bool:
+    if not ALLOWED_USER_IDS:
+        return True
+    return user_id in ALLOWED_USER_IDS
+
+
+async def get_my_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message and update.effective_user:
+        await update.message.reply_text(
+            f"Your Telegram ID: `{update.effective_user.id}`", parse_mode="Markdown"
+        )
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_authorized(update.effective_user.id if update.effective_user else None):
+        return
+    await update.message.reply_text(
+        "မင်္ဂလာပါ! Facebook ချက်ပြုတ်နည်း ဗီဒီယိုလင့်ခ် (Link) ပို့ပေးပါ။ မြန်မာလို ဘာသာပြန်ပေးပါမယ်။"
+    )
+
+
+async def send_chunked_text(message: Message, header: str, text: str):
+    """Sends a titled message safely within Telegram's 4096-character limit."""
+    full_text = f"{header}\n\n{text}"
+    for i in range(0, len(full_text), 4000):
+        await message.reply_text(full_text[i : i + 4000])
+
+
+async def send_expandable_quote(message: Message, text: str):
+    """Sends pure text inside a collapsed Telegram expandable blockquote so it can be copied cleanly."""
+    for i in range(0, len(text), 3500):
+        chunk = html.escape(text[i : i + 3500])
+        await message.reply_text(
+            f"<blockquote expandable>{chunk}</blockquote>",
+            parse_mode=ParseMode.HTML,
+        )
+
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message or not update.message.text:
+        return
+    if not is_authorized(update.effective_user.id if update.effective_user else None):
+        return
+
+    urls = re.findall(r"(https?://\S+)", update.message.text)
+    if not urls:
+        await update.message.reply_text("Facebook ဗီဒီယို လင့်ခ်လေး ပို့ပေးပါနော်။")
+        return
+
+    status_msg = await update.message.reply_text(
+        "ဗီဒီယိုကို နားထောင်ပြီး ဘာသာပြန်နေပါတယ်... ခဏစောင့်ပါနော် 🍳"
+    )
+
+    try:
+        zh_text, burmese_recipe = await asyncio.to_thread(
+            process_cooking_video, urls[0], update.effective_chat.id
+        )
+        await send_expandable_quote(update.message, zh_text)
+        if burmese_recipe:
+            await send_chunked_text(
+                update.message, "🇲🇲 မြန်မာဘာသာပြန် (Burmese):", burmese_recipe
+            )
+        else:
+            await update.message.reply_text(
+                "⚠️ ယနေ့အတွက် ဘာသာပြန်စနစ် ပြည့်သွားပါပြီ။ အပေါ်က တရုတ်စာသားကို Copy ကူးပြီး ChatGPT သို့မဟုတ် Gemini တွင် ထည့်၍ ဘာသာပြန်နိုင်ပါသည်နော်။"
+            )
+        await status_msg.delete()
+    except ValueError as e:
+        # Clean user-facing Burmese message (e.g. silent video with no spoken audio)
+        await status_msg.edit_text(str(e))
+    except Exception:
+        logger.exception("Failed to process video URL %s", urls[0])
+        await status_msg.edit_text(
+            "ဗီဒီယိုကို ဘာသာပြန်ရာတွင် အခက်အခဲရှိနေပါသည်။ ခဏနေမှ ထပ်စမ်းကြည့်ပေးပါနော်။"
+        )

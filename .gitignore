@@ -1,0 +1,18 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Linter cache
+.ruff_cache/
+
+# JetBrains / PyCharm IDEs
+.idea/
+
+# Virtual environments
+.venv
+
+.env
