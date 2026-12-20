@@ -3,7 +3,7 @@ import logging
 import sys
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, Response
+from fastapi import BackgroundTasks, FastAPI, Request, Response
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, filters
 
@@ -50,15 +50,16 @@ api = FastAPI(lifespan=lifespan)
 
 
 @api.get("/")
+@api.head("/")
 async def health_check():
     return {"status": "ok"}
 
 
 @api.post("/webhook")
-async def telegram_webhook(request: Request):
+async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     data = await request.json()
     update = Update.de_json(data, tg_app.bot)
-    asyncio.create_task(tg_app.process_update(update))
+    background_tasks.add_task(tg_app.process_update, update)
     return Response(status_code=200)
 
 
