@@ -27,26 +27,49 @@ async def get_my_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_authorized(update.effective_user.id if update.effective_user else None):
+    if not update.message:
         return
     await update.message.reply_text(
         "မင်္ဂလာပါ! Facebook ချက်ပြုတ်နည်း ဗီဒီယိုလင့်ခ် (Link) ပို့ပေးပါ။ မြန်မာလို ဘာသာပြန်ပေးပါမယ်။"
     )
 
 
+def _split_cleanly(text: str, max_len: int) -> list[str]:
+    """Splits text into chunks <= max_len, preferring newline or space boundaries."""
+    chunks: list[str] = []
+    remaining = text.strip()
+
+    while len(remaining) > max_len:
+        # Look for the last newline or space within the limit
+        split_at = remaining.rfind("\n", 0, max_len)
+        if split_at == -1:
+            split_at = remaining.rfind(" ", 0, max_len)
+        if split_at <= 0:
+            # Fallback for continuous Chinese text with no spaces/newlines
+            split_at = max_len
+
+        chunks.append(remaining[:split_at].strip())
+        remaining = remaining[split_at:].strip()
+
+    if remaining:
+        chunks.append(remaining)
+    return chunks
+
+
 async def send_chunked_text(message: Message, header: str, text: str):
-    """Sends a titled message safely within Telegram's 4096-character limit."""
+    """Sends a plain-text message in clean chunks under Telegram's 4096-character limit."""
     full_text = f"{header}\n\n{text}"
-    for i in range(0, len(full_text), 4000):
-        await message.reply_text(full_text[i : i + 4000])
+    for chunk in _split_cleanly(full_text, max_len=4000):
+        await message.reply_text(chunk)
 
 
 async def send_expandable_quote(message: Message, text: str):
-    """Sends pure text inside a collapsed Telegram expandable blockquote so it can be copied cleanly."""
-    for i in range(0, len(text), 3500):
-        chunk = html.escape(text[i : i + 3500])
+    """Sends pure text inside collapsed Telegram expandable blockquotes safely under limits."""
+    # Use 3000 raw chars so html.escape() + <blockquote expandable> never exceeds 4096 chars
+    for chunk in _split_cleanly(text, max_len=3000):
+        escaped = html.escape(chunk)
         await message.reply_text(
-            f"<blockquote expandable>{chunk}</blockquote>",
+            f"<blockquote expandable>{escaped}</blockquote>",
             parse_mode=ParseMode.HTML,
         )
 
@@ -54,7 +77,19 @@ async def send_expandable_quote(message: Message, text: str):
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text:
         return
-    if not is_authorized(update.effective_user.id if update.effective_user else None):
+
+    user_id = update.effective_user.id if update.effective_user else None
+    if not is_authorized(user_id):
+        logger.warning("Unauthorized access attempt by Telegram user ID: %s", user_id)
+        await update.message.reply_text(
+            "⛔ တောင်းပန်ပါတယ်၊ သင့်အကောင့်ကို ဤ Bot တွင် အသုံးပြုခွင့် ပေးမထားပါ။\n\n"
+            "အသုံးပြုခွင့် တောင်းခံရန် အောက်ပါ သင်၏ User ID ကို နှိပ်၍ Copy ကူးပြီး ပို့ပေးပါ 👇"
+        )
+        if user_id is not None:
+            await update.message.reply_text(
+                f"<code>{user_id}</code>",
+                parse_mode=ParseMode.HTML,
+            )
         return
 
     urls = re.findall(r"(https?://\S+)", update.message.text)
