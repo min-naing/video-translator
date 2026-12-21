@@ -30,7 +30,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message:
         return
     await update.message.reply_text(
-        "မင်္ဂလာပါ! Facebook ချက်ပြုတ်နည်း ဗီဒီယိုလင့်ခ် (Link) ပို့ပေးပါ။ မြန်မာလို ဘာသာပြန်ပေးပါမယ်။"
+        "မင်္ဂလာပါ! Facebook ချက်ပြုတ်နည်း တရုတ် ဗီဒီယိုလင့်ခ် (Link) ပို့ပေးပါ။ မြန်မာလို ဘာသာပြန်ပေးပါမယ်။"
     )
 
 
